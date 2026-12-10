@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080914"><link rel="icon" href="icon.svg">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://esm.sh; connect-src 'self' https://esm.sh https://cdn.jsdelivr.net https://cloudflare-dns.com http://localhost:* http://127.0.0.1:*; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin"><link rel="manifest" href="manifest.webmanifest">
+<title>NOVA AI — Agent local</title>
+<style>
+:root{color-scheme:dark;--bg:#080914;--panel:#111426;--cyan:#42e8ff;--pink:#ff3bd4;--muted:#a8adc8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#171333,var(--bg) 60%);color:#f4f5ff;font:16px system-ui;padding:20px;max-width:850px;margin:auto}
+header{display:flex;align-items:center;gap:12px;margin:8px 0 24px}.logo{width:52px;height:52px;border:1px solid var(--cyan);border-radius:16px;display:grid;place-items:center;color:var(--cyan);font-size:25px;box-shadow:0 0 22px #42e8ff44}
+h1{font-size:25px;margin:0;letter-spacing:2px}small,.muted{color:var(--muted)}.panel{background:#111426dd;border:1px solid #39375e;border-radius:18px;padding:17px;margin:14px 0;box-shadow:0 8px 35px #0005}
+h2{font-size:17px;color:var(--cyan);margin:0 0 12px}button,.filebtn{background:#171d34;color:white;border:1px solid var(--cyan);border-radius:12px;padding:12px 15px;font-weight:650;cursor:pointer}button:disabled{opacity:.45}.primary{background:linear-gradient(100deg,#123f58,#452052);border-color:var(--pink)}
+input,textarea,select{width:100%;background:#080b18;color:white;border:1px solid #454568;border-radius:10px;padding:12px;margin:6px 0 12px;font:inherit}textarea{min-height:100px;resize:vertical}.row{display:flex;gap:9px;flex-wrap:wrap}.row>*{flex:1}.status{padding:10px;border-radius:10px;background:#080b18;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}.chat{min-height:180px;max-height:380px;overflow:auto;background:#080b18;border-radius:12px;padding:12px;margin:12px 0}.msg{padding:10px 12px;margin:8px 0;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}.user{background:#123448;margin-left:12%}.ai{background:#29203d;margin-right:8%}.warning{color:#ffd68b}.tiny{font-size:12px;line-height:1.5}a{color:var(--cyan)}
+.step{padding:8px 12px;margin:6px 0;border-radius:10px;background:#0d2230;border-left:3px solid var(--cyan);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;color:#cfe9f3}.step.res{background:#1d2a1d;border-color:#7be07b}.step.err{background:#2e1620;border-color:#ff6b8b}label.chk{display:inline-flex;gap:6px;align-items:center;margin:0 14px 8px 0}label.chk input{width:auto;margin:0}details summary{cursor:pointer;color:var(--cyan);margin:6px 0}</style></head>
+<body>
+<header><div class="logo">✦</div><div><h1>NOVA AI</h1><small>AGENT LOCAL · GGUF</small></div></header>
+
+<section class="panel"><h2>1 · Moteur</h2>
+<label for="backend">Où tourne le modèle ?</label>
+<select id="backend">
+<option value="server">Serveur local (llama.cpp / Ollama) — pour les gros modèles (ex. 35B, 40 Go)</option>
+<option value="browser">Dans le navigateur (wllama) — petits modèles, jusqu'à 10 Go</option>
+</select>
+
+<div id="serverBox">
+<p class="muted tiny">Les modèles de 20 à 40 Go ne tiennent pas dans un navigateur. Lance-les sur ton PC avec llama.cpp (<code>llama-server -m fichier-00001-of-00002.gguf -c 8192 --port 8080</code>) puis connecte cette page : tout reste sur ta machine.</p>
+<label for="srvUrl">Adresse du serveur (API compatible OpenAI)</label><input id="srvUrl" value="http://localhost:8080/v1">
+<label for="srvModel">Nom du modèle (facultatif, requis par Ollama)</label><input id="srvModel" placeholder="ex. vex-35b">
+<label for="srvKey">Clé API (facultatif)</label><input id="srvKey" type="password" autocomplete="off">
+<div class="row"><button class="primary" id="srvConnect">Connecter</button><button id="srvDisconnect" disabled>Déconnecter</button></div>
+</div>
+
+<div id="browserBox" hidden>
+<p class="muted">Sélectionne un fichier .gguf (ou tous les morceaux « -00001-of-0000N.gguf »). Il est copié une seule fois dans le stockage persistant du navigateur (OPFS), limite 10 Go.</p>
+<input id="modelFile" type="file" accept=".gguf,application/octet-stream" multiple>
+<div class="row"><button class="primary" id="install">Installer le modèle</button></div>
+<div id="progressWrap" hidden><progress id="progress" max="100" value="0" style="width:100%"></progress></div>
+<div id="storageInfo" class="status tiny">Stockage : analyse…</div>
+<h2 style="margin-top:16px">Modèles installés</h2>
+<select id="modelList" size="1"><option value="">— aucun modèle installé —</option></select>
+<div class="row"><button class="primary" id="load" disabled>Charger</button><button id="unload" disabled>Décharger</button><button id="remove" disabled>Supprimer</button></div>
+</div>
+<div id="modelStatus" class="status" aria-live="polite">Aucun modèle connecté.</div>
+</section>
+
+<section class="panel"><h2>2 · Assistant et agent</h2>
+<label for="assistant">Nom de l'assistant</label><input id="assistant" value="NOVA">
+<label for="system">Instructions de l'assistant</label><textarea id="system">Tu es NOVA, un assistant utile, clair et amical. Réponds en français.</textarea>
+<label class="chk"><input type="checkbox" id="agentOn" checked> Mode agent (utilise des outils)</label>
+<div id="toolChecks"></div>
+<div class="row">
+<div><label for="maxSteps">Étapes max par demande</label><input id="maxSteps" type="number" min="1" max="12" value="6"></div>
+<div><label for="maxTok">Tokens max par réponse</label><input id="maxTok" type="number" min="64" max="4096" step="64" value="512"></div>
+<div><label for="temp">Température</label><input id="temp" type="number" min="0" max="1.5" step="0.1" value="0.4"></div>
+</div>
+<label for="ctx">Contexte (tokens, navigateur uniquement)</label><select id="ctx"><option value="512">512 — très prudent</option><option value="1024">1024</option><option value="2048" selected>2048 — recommandé pour un agent</option><option value="4096">4096 — beaucoup de RAM</option></select>
+<label for="agentFile">Fichiers que l'agent peut lire (texte, code, csv, md…)</label>
+<input id="agentFile" type="file" multiple accept=".txt,.md,.csv,.json,.js,.py,.html,.css,.log,text/*">
+<div id="fileList" class="muted tiny">Aucun fichier.</div>
+</section>
+
+<section class="panel"><h2>3 · Conversation</h2><div id="chat" class="chat"><p class="muted">Connecte un modèle pour commencer. Les messages ne sont pas envoyés à un service IA externe.</p></div>
+<textarea id="prompt" placeholder="Écris ta demande…" rows="3"></textarea>
+<div class="row"><button class="primary" id="send" disabled>Envoyer</button><button id="stop" disabled>Arrêter</button><button id="clear">Effacer</button></div>
+<div id="genStatus" class="status">En attente du modèle.</div>
+</section>
+
+<section class="panel tiny"><h2>À savoir</h2>
+<p class="warning">Un agent n'est fiable que si le modèle sait suivre des consignes (les modèles « instruct » avec appel d'outils marchent le mieux). Les outils sont volontairement limités et défensifs : calcul, date, mémoire locale, lecture des fichiers que tu ajoutes, lecture DNS publique en lecture seule, et vérification des en-têtes de sécurité de cette page. L'agent ne peut exécuter aucune commande, ne scanne aucun port et n'attaque rien.</p>
+<p>Mode navigateur : wllama 3.13.0 est téléchargé depuis un CDN au premier lancement ; au-delà de ~4 Go il faut WebAssembly Memory64 (Chrome/Edge/Brave/Firefox récents sur ordinateur) et beaucoup de RAM. Mode serveur : si le navigateur bloque la connexion à <code>localhost</code>, lance le serveur avec <code>--host 127.0.0.1</code> et autorise l'accès local au site quand Brave/Chrome le demande ; pour Ollama, définis <code>OLLAMA_ORIGINS=https://TON-PSEUDO.github.io</code>.</p>
+<p>Le projet wllama : <a href="https://github.com/ngxson/wllama">GitHub officiel</a>. Utilisation selon sa licence et celle du modèle.</p></section>
+<script type="module">
+const $=id=>document.getElementById(id);
+const MAX_BYTES=10*1024**3;
+const WLLAMA='https://esm.sh/@wllama/wllama@3.13.0';
+let lib=null,engine=null,cm=null,mm=null,ready=false,history=[],abortCtl=null,running=false;
+const files=new Map();                                    // fichiers lisibles par l'agent
+const status=(id,msg)=>{$(id).textContent=msg};
+const mo=n=>(n/1024/1024).toFixed(0)+' Mo',go=n=>(n/1024**3).toFixed(2)+' Go',fmt=n=>n>=1024**3?go(n):mo(n);
+const backend=()=>$('backend').value;
+const hasMem64=()=>{try{return WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,5,3,1,4,1]))}catch{return false}};
+const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v);return true}catch{return false}}};
+
+/* ---------- UI ---------- */
+function bubble(cls,text){const el=document.createElement('div');el.className=cls;el.textContent=text;$('chat').append(el);$('chat').scrollTop=$('chat').scrollHeight;return el}
+function addMsg(role,content){bubble('msg '+(role==='user'?'user':'ai'),(role==='user'?'Toi':($('assistant').value||'NOVA'))+' : '+content)}
+function setReady(v,msg){ready=v;$('send').disabled=!v||running;if(msg)status('modelStatus',msg);$('genStatus').textContent=v?'Prêt.':'En attente du modèle.'}
+function switchBackend(){const s=backend()==='server';$('serverBox').hidden=!s;$('browserBox').hidden=s;store.set('nova_backend',backend());if(ready)disconnect(true)}
+$('backend').addEventListener('change',switchBackend);
+{const b=store.get('nova_backend');if(b==='browser'||b==='server')$('backend').value=b;
+ for(const k of ['srvUrl','srvModel']){const v=store.get('nova_'+k);if(v)$(k).value=v}
+ const sp=store.get('nova_system');if(sp)$('system').value=sp;}
+$('system').addEventListener('change',()=>store.set('nova_system',$('system').value));
+switchBackend();
+
+/* ---------- OUTILS DE L'AGENT ---------- */
+const MATH={sqrt:'Math.sqrt',abs:'Math.abs',round:'Math.round',floor:'Math.floor',ceil:'Math.ceil',min:'Math.min',max:'Math.max',sin:'Math.sin',cos:'Math.cos',tan:'Math.tan',log:'Math.log',ln:'Math.log',log10:'Math.log10',exp:'Math.exp',pow:'Math.pow',pi:'Math.PI',e:'Math.E'};
+function calc(expr){
+ let t=String(expr??'').toLowerCase().replace(/,/g,'.').replace(/\^/g,'**').replace(/×/g,'*').replace(/÷/g,'/');
+ if(!t.trim())throw new Error('expression vide');
+ if(!/^[0-9a-z+\-*/%().\s]*$/.test(t))throw new Error('caractères non autorisés');
+ t=t.replace(/[a-z_][a-z0-9_]*/g,w=>{if(!(w in MATH))throw new Error('mot inconnu : '+w);return MATH[w]});
+ const r=Function('"use strict";return ('+t+')')();
+ if(typeof r!=='number'||!isFinite(r))throw new Error('résultat invalide');
+ return String(Math.round(r*1e12)/1e12);
+}
+const TOOLS={
+ calculatrice:{desc:'Calcule une expression mathématique (+ - * / % ^, parenthèses, sqrt, abs, round, min, max, pi…).',args:'{"expression":"(12+3)*4"}',run:a=>calc(a.expression)},
+ date_heure:{desc:'Donne la date et l\u2019heure actuelles.',args:'{}',run:()=>new Date().toLocaleString('fr-FR',{dateStyle:'full',timeStyle:'medium'})},
+ memoire_ecrire:{desc:'Enregistre une information durable (clé → valeur) dans la mémoire locale.',args:'{"cle":"prenom","valeur":"Léa"}',run:a=>{if(!a.cle)throw new Error('clé manquante');return store.set('nova_mem_'+a.cle,String(a.valeur??''))?'enregistré':'stockage indisponible'}},
+ memoire_lire:{desc:'Lit une information de la mémoire locale. Sans clé : liste toutes les clés.',args:'{"cle":"prenom"}',run:a=>{if(!a.cle){const k=[];try{for(let i=0;i<localStorage.length;i++){const n=localStorage.key(i);if(n.startsWith('nova_mem_'))k.push(n.slice(9))}}catch{}return k.length?k.join(', '):'(mémoire vide)'}const v=store.get('nova_mem_'+a.cle);return v===null?'(rien pour cette clé)':v}},
+ lire_fichier:{desc:'Lit un fichier ajouté par l\u2019utilisateur. Sans nom : liste les fichiers disponibles.',args:'{"nom":"notes.txt"}',run:a=>{if(!files.size)return 'Aucun fichier ajouté par l\u2019utilisateur.';if(!a.nom)return [...files.keys()].join(', ');const t=files.get(a.nom);if(t===undefined)return 'Fichier introuvable. Disponibles : '+[...files.keys()].join(', ');return t.length>6000?t.slice(0,6000)+'\n…[tronqué, '+t.length+' caractères au total]':t}},
+ verifier_dns:{desc:'Lit les enregistrements DNS PUBLICS d\u2019un domaine (A, AAAA, MX, TXT, CNAME, NS) via un résolveur public (Cloudflare DoH). Lecture seule, aucune donnée envoyée au domaine lui-même.',args:'{"domaine":"exemple.com","type":"A"}',run:async a=>{
+  const d=String(a.domaine||'').trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'');
+  if(!d||!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d))throw new Error('domaine invalide');
+  const type=(String(a.type||'A').toUpperCase());
+  if(!['A','AAAA','MX','TXT','CNAME','NS','SOA'].includes(type))throw new Error('type non supporté (A, AAAA, MX, TXT, CNAME, NS, SOA)');
+  const r=await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(d)}&type=${type}`,{headers:{accept:'application/dns-json'}});
+  if(!r.ok)throw new Error('résolveur DNS public injoignable (HTTP '+r.status+')');
+  const j=await r.json();
+  if(!j.Answer||!j.Answer.length)return `Aucun enregistrement ${type} public pour ${d} (code ${j.Status}).`;
+  return j.Answer.map(x=>`${x.name} ${type} → ${x.data}`).join('\n');
+ }},
+ verifier_en_tetes_securite:{desc:'Vérifie les en-têtes de sécurité HTTP de CETTE page NOVA (CSP, HSTS, X-Frame-Options, Referrer-Policy, X-Content-Type-Options, Permissions-Policy) et indique ce qui manque. Ne peut pas lire les en-têtes d\u2019un autre site (bloqué par le navigateur, CORS).',args:'{}',run:async()=>{
+  const r=await fetch(location.href,{cache:'no-store'});
+  const metaCSP=document.querySelector('meta[http-equiv="Content-Security-Policy" i]')?.content;
+  const metaRef=document.querySelector('meta[name="referrer" i]')?.content;
+  const want=[
+   ['content-security-policy','Content-Security-Policy (limite les scripts/ressources autorisés)',metaCSP],
+   ['strict-transport-security','Strict-Transport-Security (force le HTTPS)',null],
+   ['x-frame-options','X-Frame-Options (empêche le clickjacking)',null],
+   ['x-content-type-options','X-Content-Type-Options: nosniff',null],
+   ['referrer-policy','Referrer-Policy',metaRef],
+   ['permissions-policy','Permissions-Policy',null]];
+  const lines=[];
+  for(const [k,label,metaVal] of want){
+   const v=r.headers.get(k);
+   if(v)lines.push(`✔ ${label} : ${v} (en-tête HTTP)`);
+   else if(metaVal)lines.push(`✔ ${label} : ${metaVal} (balise <meta>, plus faible qu’un vrai en-tête : ne protège pas le chargement de la page elle-même)`);
+   else lines.push(`✘ absent : ${label}`);
+  }
+  lines.push('','Note : GitHub Pages ne permet pas de définir des en-têtes HTTP personnalisés. CSP et Referrer-Policy peuvent être posés via une balise <meta> dans <head> (déjà fait sur cette page) ; X-Frame-Options, HSTS et Permissions-Policy, eux, ne peuvent pas être ajoutés en <meta> et nécessitent soit un domaine personnalisé derrière Cloudflare, soit un autre hébergeur.');
+  return lines.join('\n');
+ }}
+};
+for(const [n,t] of Object.entries(TOOLS)){const l=document.createElement('label');l.className='chk';l.innerHTML='<input type="checkbox" checked data-tool="'+n+'"> '+n;l.title=t.desc;$('toolChecks').append(l)}
+const activeTools=()=>[...document.querySelectorAll('[data-tool]')].filter(c=>c.checked).map(c=>c.dataset.tool);
+$('agentFile').addEventListener('change',async()=>{
+ for(const f of $('agentFile').files){if(f.size>2*1024*1024){bubble('step err','« '+f.name+' » ignoré : plus de 2 Mo.');continue}try{files.set(f.name,await f.text())}catch{}}
+ $('agentFile').value='';$('fileList').textContent=files.size?[...files.entries()].map(([n,t])=>n+' ('+t.length+' car.)').join(' · '):'Aucun fichier.';
+});
+
+function agentPrompt(){
+ const names=activeTools();
+ const list=names.map(n=>'- '+n+' : '+TOOLS[n].desc+' Arguments : '+TOOLS[n].args).join('\n');
+ return $('system').value+`
+
+Tu es un agent. Tu peux utiliser des outils pour répondre avec exactitude.
+Outils disponibles :
+${list}
+
+RÈGLES :
+1. Pour utiliser un outil, réponds UNIQUEMENT par une ligne de ce format, sans rien d'autre :
+<outil>{"nom":"NOM_OUTIL","args":{...}}</outil>
+2. Tu recevras ensuite le résultat de l'outil. Tu peux enchaîner plusieurs outils, un par message.
+3. Quand tu as ce qu'il faut (ou si aucun outil n'est utile), donne la réponse finale à l'utilisateur dans <reponse>…</reponse>.
+4. N'invente jamais un résultat d'outil. Si un outil échoue, corrige ta demande ou explique le problème.`;
+}
+function parseTool(t){
+ const m=t.match(/<outil>([\s\S]*?)<\/outil>/i);
+ let src=m?m[1]:null;
+ if(!src){const j=t.match(/\{\s*"(?:nom|name|tool)"[\s\S]*\}/);src=j?j[0]:null}
+ if(!src)return null;
+ try{const o=JSON.parse(src.trim());const nom=o.nom||o.name||o.tool;if(!nom)return null;return{nom:String(nom),args:o.args||o.arguments||o.parametres||{}}}catch{return null}
+}
+function cleanAnswer(t){
+ t=t.replace(/<think>[\s\S]*?<\/think>/gi,'').replace(/<think>[\s\S]*$/i,'');
+ const m=t.match(/<reponse>([\s\S]*?)(<\/reponse>|$)/i);
+ return (m?m[1]:t.replace(/<\/?(outil|reponse)>/gi,'')).trim();
+}
+
+/* ---------- GÉNÉRATION (2 moteurs) ---------- */
+async function generate(messages){
+ const max_tokens=Number($('maxTok').value)||512,temperature=Number($('temp').value);
+ if(backend()==='server'){
+  const key=$('srvKey').value;
+  const r=await fetch($('srvUrl').value.replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal:abortCtl?.signal,headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},body:JSON.stringify({model:$('srvModel').value||'local',messages,max_tokens,temperature,stream:false})});
+  if(!r.ok)throw new Error('serveur HTTP '+r.status+' '+(await r.text().catch(()=>'')).slice(0,200));
+  const j=await r.json();return j.choices?.[0]?.message?.content??'';
+ }
+ const r=await engine.createChatCompletion({messages,max_tokens,temperature,stream:false});
+ return r.choices?.[0]?.message?.content??'';
+}
+const trimHistory=()=>{while(history.length>24)history.shift();while(history.length&&history[0].role!=='user')history.shift()};
+
+async function runAgent(userText){
+ history.push({role:'user',content:userText});
+ const useAgent=$('agentOn').checked&&activeTools().length>0;
+ const maxSteps=useAgent?Math.min(12,Math.max(1,Number($('maxSteps').value)||6)):1;
+ for(let step=1;step<=maxSteps;step++){
+  if(abortCtl.signal.aborted)throw new DOMException('Arrêté','AbortError');
+  trimHistory();
+  status('genStatus',useAgent?`Réflexion… (étape ${step}/${maxSteps})`:'Génération en cours…');
+  const sys=useAgent?agentPrompt():$('system').value;
+  const raw=await generate([{role:'system',content:sys},...history]);
+  const call=useAgent?parseTool(raw):null;
+  if(!call){const ans=cleanAnswer(raw)||'(Aucune réponse retournée)';history.push({role:'assistant',content:ans});addMsg('assistant',ans);return}
+  history.push({role:'assistant',content:raw.replace(/<think>[\s\S]*?<\/think>/gi,'').trim()});
+  bubble('step','🔧 '+call.nom+' '+JSON.stringify(call.args));
+  let res,err=false;
+  if(!activeTools().includes(call.nom)){res='Outil inconnu ou désactivé : '+call.nom+'. Outils : '+activeTools().join(', ');err=true}
+  else{try{res=String(await TOOLS[call.nom].run(call.args||{}))}catch(e){res='Erreur : '+(e?.message||e);err=true}}
+  bubble('step '+(err?'err':'res'),'→ '+res.slice(0,600));
+  history.push({role:'user',content:'Résultat de l\u2019outil '+call.nom+' :\n'+res+'\n\nContinue : utilise un autre outil si besoin, sinon donne la réponse finale dans <reponse>…</reponse>.'});
+ }
+ // étapes épuisées : on force une réponse finale
+ trimHistory();
+ const raw=await generate([{role:'system',content:agentPrompt()},...history,{role:'user',content:'Nombre d\u2019étapes atteint. Donne maintenant la meilleure réponse finale possible avec ce que tu sais, dans <reponse>…</reponse>, sans outil.'}]);
+ const ans=cleanAnswer(raw)||'(Aucune réponse retournée)';history.push({role:'assistant',content:ans});addMsg('assistant',ans);
+}
+$('send').addEventListener('click',async()=>{
+ const prompt=$('prompt').value.trim();if(!prompt||!ready||running)return;
+ $('prompt').value='';running=true;$('send').disabled=true;$('stop').disabled=false;abortCtl=new AbortController();addMsg('user',prompt);
+ try{await runAgent(prompt);status('genStatus','Terminé.')}
+ catch(e){if(e?.name==='AbortError')status('genStatus','Arrêté.');else status('genStatus','Erreur : '+(e?.message||String(e)))}
+ finally{running=false;$('stop').disabled=true;$('send').disabled=!ready}
+});
+$('stop').addEventListener('click',()=>{abortCtl?.abort()});
+$('clear').addEventListener('click',()=>{history=[];$('chat').innerHTML='';status('genStatus',ready?'Conversation effacée.':'En attente du modèle.')});
+$('prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('send').click()}});
+
+/* ---------- MODE SERVEUR LOCAL ---------- */
+$('srvConnect').addEventListener('click',async()=>{
+ const base=$('srvUrl').value.replace(/\/+$/,'');
+ status('modelStatus','Connexion à '+base+'…');
+ try{
+  const key=$('srvKey').value;
+  const r=await fetch(base+'/models',{headers:key?{Authorization:'Bearer '+key}:{}});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const j=await r.json().catch(()=>({}));
+  const ids=(j.data||j.models||[]).map(m=>m.id||m.name).filter(Boolean);
+  if(ids.length&&!$('srvModel').value)$('srvModel').value=ids[0];
+  store.set('nova_srvUrl',$('srvUrl').value);store.set('nova_srvModel',$('srvModel').value);
+  $('srvDisconnect').disabled=false;$('srvConnect').disabled=true;
+  history=[];setReady(true,'Connecté à '+base+(ids.length?'\nModèle : '+ids.slice(0,3).join(', '):''));
+ }catch(e){setReady(false,'Connexion impossible : '+(e?.message||e)+'\nVérifie que le serveur tourne (ex. llama-server -m modele.gguf --port 8080), l’adresse ci-dessus, et que le navigateur autorise l’accès à localhost pour ce site.')}
+});
+function disconnect(silent){
+ if(backend()==='server'||silent){$('srvDisconnect').disabled=true;$('srvConnect').disabled=false}
+ setReady(false,silent?'Aucun modèle connecté.':'Déconnecté.');
+}
+$('srvDisconnect').addEventListener('click',()=>disconnect(false));
+
+/* ---------- MODE NAVIGATEUR (wllama) ---------- */
+async function init(){if(lib)return;lib=await import(WLLAMA);cm=new lib.CacheManager();mm=new lib.ModelManager({cacheManager:cm})}
+async function storageInfo(){
+ let t='';
+ try{
+  if(navigator.storage?.persist){const ok=await navigator.storage.persist();t+=ok?'Stockage persistant : accordé. ':'Stockage persistant : non garanti. '}
+  if(navigator.storage?.estimate){const e=await navigator.storage.estimate();t+=`\nUtilisé : ${go(e.usage||0)} / disponible : ${go(e.quota||0)}.`}
+ }catch{}
+ t+=hasMem64()?'\nMemory64 : OK (modèles > 4 Go possibles selon la RAM).':'\nMemory64 : indisponible → modèles limités à ~2–4 Go.';
+ status('storageInfo',t.trim());
+}
+async function refreshList(){
+ const sel=$('modelList');sel.innerHTML='';let models=[];
+ try{await init();models=await mm.getModels()}catch(e){status('modelStatus','Liste indisponible (Internet requis au 1er lancement) : '+(e?.message||e))}
+ if(!models.length)sel.innerHTML='<option value="">— aucun modèle installé —</option>';
+ for(const m of models){const o=document.createElement('option');o.value=m.url;o.textContent=`${decodeURIComponent(m.url.split('/').pop())} · ${fmt(m.size)}`;sel.append(o)}
+ const has=models.length>0;$('load').disabled=!has||ready;$('remove').disabled=!has;return models;
+}
+$('install').addEventListener('click',async()=>{
+ const fl=[...$('modelFile').files].sort((a,b)=>a.name.localeCompare(b.name));
+ if(!fl.length){status('modelStatus','Choisis d’abord un fichier .gguf.');return}
+ if(fl.some(f=>!f.name.toLowerCase().endsWith('.gguf'))){status('modelStatus','Format refusé : uniquement des fichiers .gguf.');return}
+ const total=fl.reduce((n,f)=>n+f.size,0);
+ if(total>MAX_BYTES){status('modelStatus',`Modèle trop gros pour le navigateur : ${go(total)} (limite ${go(MAX_BYTES)}).\nUtilise le mode « Serveur local » pour les gros modèles.`);return}
+ let warn='';try{const e=await navigator.storage?.estimate?.();if(e?.quota&&total>e.quota-(e.usage||0))warn=`\nAttention : le navigateur annonce seulement ${go(e.quota-(e.usage||0))} disponibles (estimation souvent inexacte), j’essaie quand même.`}catch{}
+ $('install').disabled=true;$('progressWrap').hidden=false;$('progress').value=0;
+ try{
+  await init();let done=0;
+  for(const f of fl){
+   const url='local:///'+encodeURIComponent(f.name),name=await cm.getNameFromURL(url);
+   status('modelStatus',`Installation de ${f.name} (${fmt(f.size)})…`+warn);
+   const base=done,reader=f.stream().getReader();
+   const stream=new ReadableStream({async pull(c){const {done:d,value}=await reader.read();if(d){c.close();return}done+=value.byteLength;$('progress').value=done/total*100;c.enqueue(value)},cancel(r){return reader.cancel(r)}});
+   await cm.write(name,stream,{etag:'local'+f.size,originalSize:f.size,originalURL:url});done=base+f.size;
+  }
+  status('modelStatus',`Installé ✔ (${fmt(total)}). Sélectionne-le dans la liste puis clique sur Charger.`);
+  $('modelFile').value='';await refreshList();storageInfo();
+ }catch(e){status('modelStatus','Échec de l’installation : '+(e?.name||'')+' '+(e?.message||String(e))+(/quota/i.test((e?.name||'')+(e?.message||''))?'\nQuota de stockage atteint (disque presque plein, fenêtre privée, ou limite du navigateur).':'\nStockage bloqué ou erreur d’écriture (navigation privée ?).'))}
+ finally{$('install').disabled=false;$('progressWrap').hidden=true}
+});
+$('load').addEventListener('click',async()=>{
+ const url=$('modelList').value;if(!url){status('modelStatus','Aucun modèle installé.');return}
+ $('load').disabled=true;status('modelStatus','Initialisation du moteur… Le premier chargement nécessite Internet.');
+ try{
+  await init();
+  const WasmFromCDN=(await import(WLLAMA+'/esm/wasm-from-cdn.js')).default;
+  engine=new lib.Wllama(WasmFromCDN,{cacheManager:cm,modelManager:mm});
+  const model=(await mm.getModels()).find(m=>m.url===url);
+  if(!model)throw new Error('modèle introuvable dans le stockage');
+  if(model.size>4*1024**3&&!hasMem64())throw new Error('ce modèle dépasse 4 Go et ce navigateur ne supporte pas WebAssembly Memory64.');
+  status('modelStatus',`Chargement de ${decodeURIComponent(url.split('/').pop())} (${fmt(model.size)})…`);
+  await engine.loadModel(model,{n_ctx:Number($('ctx').value),n_threads:Math.max(1,Math.min(4,(navigator.hardwareConcurrency||2)-1))});
+  $('unload').disabled=false;history=[];
+  setReady(true,`Modèle chargé : ${decodeURIComponent(url.split('/').pop())}\nLe modèle reste installé après fermeture de la page.`);
+ }catch(e){try{await engine?.exit()}catch{}engine=null;setReady(false);$('load').disabled=false;status('modelStatus','Échec du chargement : '+(e?.message||String(e))+'\nVérifie la mémoire disponible, le contexte choisi et la connexion Internet pour le moteur WebAssembly.')}
+});
+$('unload').addEventListener('click',async()=>{
+ try{await engine?.exit()}catch{}
+ engine=null;history=[];$('unload').disabled=true;setReady(false,'Modèle déchargé (toujours installé). Recharge la page si la mémoire ne se libère pas.');$('load').disabled=!$('modelList').value;
+});
+$('remove').addEventListener('click',async()=>{
+ const url=$('modelList').value;if(!url)return;if(!confirm('Supprimer ce modèle du stockage ?'))return;
+ try{if(ready&&engine)$('unload').click();const m=(await mm.getModels({includeInvalid:true})).find(m=>m.url===url);await m?.remove();status('modelStatus','Modèle supprimé.')}catch(e){status('modelStatus','Suppression impossible : '+(e?.message||e))}
+ await refreshList();storageInfo();
+});
+if(backend()==='browser'){storageInfo();refreshList()}
+$('backend').addEventListener('change',()=>{if(backend()==='browser'){storageInfo();refreshList()}});
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+window.__nova={calc,parseTool,cleanAnswer,TOOLS};
+</script></body></html>
